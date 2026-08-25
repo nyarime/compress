@@ -38,28 +38,13 @@ func (enc *lzmaEncoder) step() {
 		return
 	}
 
-	// One position of lookahead. Emitting a literal here can pay for itself
-	// if it unlocks a much better match at pos+1, so compare the two plans
-	// over the bytes each of them covers.
+	// Lazy lookahead when the current match is shorter than niceLen. Compare
+	// taking best now against skipping one or two literals to reach a better
+	// match, on encoded price per byte (7-Zip-style).
 	if best.length < enc.niceLen && pos+1 < enc.limit {
-		litPrice := enc.priceLiteral(pos)
-
-		savedState := enc.state
-		enc.state = lzmaNextState[savedState][0] // state after a literal
-		enc.advanceHash(pos + 1)                 // pos is now behind the search
-		next := enc.bestMoveAt(pos + 1)
-		enc.state = savedState
-
-		if next.kind != moveLiteral {
-			// Cheaper per byte: (lit + next) over 1+next.length bytes
-			// versus best over best.length bytes. Cross-multiplied to keep
-			// it in integers.
-			lhs := (uint64(litPrice) + uint64(next.price)) * uint64(best.length)
-			rhs := uint64(best.price) * uint64(1+next.length)
-			if lhs < rhs {
-				enc.encodeLiteral(enc.src[pos])
-				return
-			}
+		if enc.lazyLiteralCheaper(pos, best) {
+			enc.encodeLiteral(enc.src[pos])
+			return
 		}
 	}
 
@@ -125,6 +110,79 @@ func (enc *lzmaEncoder) bestMoveAt(pos int) lzmaMove {
 	}
 
 	return best
+}
+
+// planCheaper reports whether plan (priceA,lenA) beats (priceB,lenB) on cost/byte.
+func planCheaper(priceA uint64, lenA int, priceB uint64, lenB int) bool {
+	return priceA*uint64(lenB) < priceB*uint64(lenA)
+}
+
+// lazyLiteralCheaper reports whether emitting a literal at pos beats taking
+// best, using one or two literals of price-based lookahead.
+func (enc *lzmaEncoder) lazyLiteralCheaper(pos int, best lzmaMove) bool {
+	litPrice := enc.priceLiteral(pos)
+	savedState := enc.state
+
+	bestPrice := uint64(best.price)
+	bestLen := best.length
+
+	// 1-step: literal at pos, then best move at pos+1.
+	state1 := lzmaNextState[savedState][0]
+	enc.state = state1
+	enc.advanceHash(pos + 1)
+	next1 := enc.bestMoveAt(pos + 1)
+	enc.state = savedState
+
+	if next1.kind != moveLiteral {
+		path1Price := uint64(litPrice) + uint64(next1.price)
+		path1Len := 1 + next1.length
+		if planCheaper(path1Price, path1Len, bestPrice, bestLen) {
+			return true
+		}
+	}
+
+	// 2-step: two literals, then best move at pos+2. Gated on depth>=64 for
+	// speed and on minimum-length current matches to avoid greedy regressions.
+	if enc.depth < 64 || pos+2 >= enc.limit || best.length > lzmaMinMatch {
+		return false
+	}
+
+	enc.state = state1
+	litPrice2 := enc.priceLiteral(pos + 1)
+	state2 := lzmaNextState[state1][0]
+	enc.state = state2
+	enc.advanceHash(pos + 2)
+	next2 := enc.bestMoveAt(pos + 2)
+	enc.state = savedState
+
+	if next2.kind == moveLiteral {
+		return false
+	}
+
+	// 7-Zip length gate: pos+2 match must beat current and pos+1 lengths.
+	len1 := best.length
+	len2 := 1
+	if next1.kind != moveLiteral {
+		len2 = next1.length
+	}
+	if next2.length <= len1 || next2.length < len2 {
+		return false
+	}
+
+	path2Price := uint64(litPrice) + uint64(litPrice2) + uint64(next2.price)
+	path2Len := 2 + next2.length
+	if !planCheaper(path2Price, path2Len, bestPrice, bestLen) {
+		return false
+	}
+	// step() at pos+1 must also prefer a literal, or the two-literal plan stalls.
+	if next1.kind != moveLiteral {
+		path1bPrice := uint64(litPrice2) + uint64(next2.price)
+		path1bLen := 1 + next2.length
+		if !planCheaper(path1bPrice, path1bLen, uint64(next1.price), next1.length) {
+			return false
+		}
+	}
+	return true
 }
 
 // candidateLengths returns the lengths worth pricing for a match that can run
