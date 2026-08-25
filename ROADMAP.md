@@ -34,9 +34,9 @@ Compare **compressed size % of raw** on the same corpus; 7z command baseline:
 
 ## Known issues
 
-- **Optimal parse** can regress vs greedy on some real corpora (e.g. Silesia dickens).
-  `lzma2CompressSegment` runs both when `OptimalParse` is set and keeps the smaller
-  output until the DP parser is fixed.
+- **Optimal parse** lookahead must not leave the match finder indexed past
+  `enc.pos`; `rewindMatchFinder` restores before encode (fixed dickens regression).
+- **Silesia dickens** still ~9pp behind 7z single-file LZMA2 — solid archive + dict next.
 
 - On-disk NYA LZMA2 stream format unchanged (raw LZMA2, xz-compatible decode).
 - Learn from 7-Zip / xz / klauspost **algorithms and benches**, not copy source.

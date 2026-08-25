@@ -113,22 +113,6 @@ func lzma2SegmentBounds(n int) [][2]int {
 // the stream end marker. Every segment starts with a dictionary reset, since
 // the worker never saw the bytes before it.
 func lzma2CompressSegment(src []byte, opts Lzma2Options) ([]byte, error) {
-	if opts.OptimalParse {
-		greedy := opts
-		greedy.OptimalParse = false
-		gOut, gErr := lzma2CompressSegmentInner(src, greedy)
-		oOut, oErr := lzma2CompressSegmentInner(src, opts)
-		if gErr != nil {
-			return nil, gErr
-		}
-		if oErr != nil {
-			return nil, oErr
-		}
-		if len(gOut) <= len(oOut) {
-			return gOut, nil
-		}
-		return oOut, nil
-	}
 	return lzma2CompressSegmentInner(src, opts)
 }
 
