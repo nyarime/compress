@@ -85,9 +85,16 @@ func (enc *lzmaEncoder) bestMoveAt(pos int) lzmaMove {
 		})
 	}
 
+	bestRep, bestRepLen := enc.findRepMatchAt(pos, &enc.reps)
 	for repIdx := 0; repIdx < 4; repIdx++ {
 		repLen := enc.repLengthAt(pos, int(enc.reps[repIdx]))
 		if repLen < lzmaMinMatch {
+			continue
+		}
+		// Price alternate rep slots only when they reach the frontier length.
+		// Shorter reps on a different distance can look cheaper per byte but
+		// regress solid archives when optimal parse falls back to greedy step().
+		if bestRep >= 0 && repIdx != bestRep && repLen < bestRepLen {
 			continue
 		}
 		for _, l := range candidateLengths(repLen) {
