@@ -99,9 +99,7 @@ func (enc *lzmaEncoder) bt4Insert(pos int) {
 			}
 			matchLen = 0
 		} else {
-			for matchLen < lzmaMaxMatch && cpos+matchLen < len(src) && pos+matchLen < len(src) && src[cpos+matchLen] == src[pos+matchLen] {
-				matchLen++
-			}
+			matchLen += lzmaMatchLen(src, pos+matchLen, cpos+matchLen, lzmaMaxMatch-matchLen)
 			if matchLen >= lzmaMaxMatch || cpos+matchLen >= len(src) || pos+matchLen >= len(src) {
 				*sonLeft = curMatch
 				*sonRight = curMatch
@@ -130,10 +128,7 @@ func (enc *lzmaEncoder) bt4ProbeHash2(pos, maxLen, matchMin int) {
 		return
 	}
 	cpos := int(cur)
-	ml := 0
-	for ml < maxLen && cpos+ml < len(enc.src) && pos+ml < len(enc.src) && enc.src[cpos+ml] == enc.src[pos+ml] {
-		ml++
-	}
+	ml := lzmaMatchLen(enc.src, pos, cpos, maxLen)
 	if ml >= lzmaMinMatch {
 		enc.appendMatchFrontier(uint32(pos-cpos-1), ml)
 	}
@@ -148,10 +143,7 @@ func (enc *lzmaEncoder) bt4ProbeHash3(pos, maxLen, matchMin int) {
 		return
 	}
 	cpos := int(cur)
-	ml := 0
-	for ml < maxLen && cpos+ml < len(enc.src) && pos+ml < len(enc.src) && enc.src[cpos+ml] == enc.src[pos+ml] {
-		ml++
-	}
+	ml := lzmaMatchLen(enc.src, pos, cpos, maxLen)
 	if ml >= lzmaMinMatch {
 		enc.appendMatchFrontier(uint32(pos-cpos-1), ml)
 	}
@@ -211,10 +203,7 @@ func (enc *lzmaEncoder) bt4FindMatches(pos int) []lzmaMatch {
 			continue
 		}
 
-		ml := 0
-		for ml < maxLen && cpos+ml < len(src) && pos+ml < len(src) && src[cpos+ml] == src[pos+ml] {
-			ml++
-		}
+		ml := lzmaMatchLen(src, pos, cpos, maxLen)
 		if ml > bestLen {
 			bestLen = ml
 			if ml >= lzmaMinMatch {
