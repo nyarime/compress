@@ -1,0 +1,10 @@
+nyarime/compress
+
+House implementations of Zstd (RFC 8878) and LZMA2.
+
+Algorithm design and benchmarking reference (not source copy):
+
+  github.com/klauspost/compress — BSD-style / mixed sub-licenses
+  XZ / 7-Zip LZMA family — LGPL (ideas only; no code vendored)
+
+See upstream LICENSE files when comparing or benchmarking.
