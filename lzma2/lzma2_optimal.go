@@ -109,6 +109,7 @@ func (enc *lzmaEncoder) optimalStep() bool {
 	}
 
 	matchCache := enc.cacheMatchesForWindow(remain)
+	enc.rewindMatchFinder(enc.pos)
 
 	for cur := 0; cur < remain; cur++ {
 		if opt[cur].price >= lzmaOptimumInf {

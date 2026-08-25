@@ -36,6 +36,28 @@ func (enc *lzmaEncoder) initBT4() {
 	}
 }
 
+// rewindMatchFinder rebuilds BT4/hash heads for src[0:end). Optimal lookahead
+// indexes future positions into the finder; restoring before encode avoids
+// bogus chains and uncompressed-chunk fallback on real corpora.
+func (enc *lzmaEncoder) rewindMatchFinder(end int) {
+	for i := range enc.hashTable {
+		enc.hashTable[i] = -1
+	}
+	for i := range enc.hash2Table {
+		enc.hash2Table[i] = -1
+	}
+	for i := range enc.hash3Table {
+		enc.hash3Table[i] = -1
+	}
+	for i := range enc.son {
+		enc.son[i] = -1
+	}
+	enc.hashPos = 0
+	if end > 0 {
+		enc.advanceHash(end)
+	}
+}
+
 func (enc *lzmaEncoder) hash2(pos int) uint32 {
 	if pos+2 > len(enc.src) {
 		return 0
