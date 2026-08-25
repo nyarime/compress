@@ -85,9 +85,11 @@ func (enc *lzmaEncoder) bestMoveAt(pos int) lzmaMove {
 		})
 	}
 
-	if repIdx, repLen := enc.findRepMatchAt(pos, &enc.reps); repIdx >= 0 {
-		// Shorter forms of the same repeat are sometimes cheaper per byte,
-		// so price a few lengths rather than only the longest.
+	for repIdx := 0; repIdx < 4; repIdx++ {
+		repLen := enc.repLengthAt(pos, int(enc.reps[repIdx]))
+		if repLen < lzmaMinMatch {
+			continue
+		}
 		for _, l := range candidateLengths(repLen) {
 			consider(lzmaMove{
 				kind:   moveRep,
@@ -196,6 +198,27 @@ func candidateLengths(maxLen int) []int {
 		return []int{lzmaMinMatch, maxLen}
 	}
 	return []int{lzmaMinMatch, maxLen / 2, maxLen}
+}
+
+// repLengthAt returns how many bytes match at pos for 0-based distance dist.
+func (enc *lzmaEncoder) repLengthAt(pos, dist int) int {
+	if dist >= pos || dist < 0 {
+		return 0
+	}
+	cpos := pos - dist - 1
+	if cpos < 0 {
+		return 0
+	}
+	remaining := enc.limit - pos
+	maxLen := lzmaMaxMatch
+	if remaining < maxLen {
+		maxLen = remaining
+	}
+	ml := 0
+	for ml < maxLen && enc.src[cpos+ml] == enc.src[pos+ml] {
+		ml++
+	}
+	return ml
 }
 
 // repMatchesAt reports whether the n bytes at pos repeat the ones at the
