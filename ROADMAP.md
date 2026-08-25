@@ -36,6 +36,8 @@ Compare **compressed size % of raw** on the same corpus; 7z command baseline:
 
 - **Optimal parse** lookahead must not leave the match finder indexed past
   `enc.pos`; `rewindMatchFinder` restores before encode (fixed dickens regression).
+- **Optimal vs greedy**: `lzma2CompressSegment` keeps dual-encode min-size pick
+  when `OptimalParse` is set — greedy still wins on some mixed solid corpora.
 - **Silesia dickens** still ~9pp behind 7z single-file LZMA2 — gap is encoder
   model quality vs xz/7z (depth/niceLen sweeps plateau); needs match-finder and
   optimal length enumeration work, not parameter tuning alone.
