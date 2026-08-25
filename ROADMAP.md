@@ -11,7 +11,7 @@ here as **v0.x** bumps without changing NYA CompressionID 6 payloads.
 | Phase | Goal | Status |
 | --- | --- | --- |
 | **0** | Migrate house zstd + lzma2 from nya (v0.1.0) | Done |
-| **1** | Level 8–9 optimal parse + public `bench_7z` harness | In progress |
+| **1** | Level 8–9 optimal parse + public `bench_7z` harness | Done (optimal guarded: pick min vs greedy) |
 | **2** | SIMD match extend (amd64/arm64), lazy depth tuned per level | Planned |
 | **3** | Solid-aware dict + rep chain polish (7z-style price model) | Planned |
 | **4** | Corpus gates: ≤7z ratio on Silesia + enwik9 @ level 9 solid | Target |
@@ -32,7 +32,11 @@ Compare **compressed size % of raw** on the same corpus; 7z command baseline:
 7z a -mx9 -m0=lzma2 -ms=on archive.7z corpus/
 ```
 
-## Principles
+## Known issues
+
+- **Optimal parse** can regress vs greedy on some real corpora (e.g. Silesia dickens).
+  `lzma2CompressSegment` runs both when `OptimalParse` is set and keeps the smaller
+  output until the DP parser is fixed.
 
 - On-disk NYA LZMA2 stream format unchanged (raw LZMA2, xz-compatible decode).
 - Learn from 7-Zip / xz / klauspost **algorithms and benches**, not copy source.
