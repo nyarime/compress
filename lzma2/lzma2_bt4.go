@@ -236,8 +236,13 @@ func (enc *lzmaEncoder) bt4FindMatches(pos int) []lzmaMatch {
 		if ml >= lzmaMinMatch {
 			enc.appendMatchFrontier(uint32(delta-1), ml)
 		}
-		if ml >= maxLen || ml >= enc.niceLen {
+		if ml >= maxLen {
 			break
+		}
+		if ml >= enc.niceLen {
+			len0 = 0
+			curMatch = enc.son[cyc*2]
+			continue
 		}
 
 		len0 = ml

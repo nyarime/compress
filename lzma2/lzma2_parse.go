@@ -198,6 +198,39 @@ func candidateLengths(maxLen int) []int {
 	return []int{lzmaMinMatch, maxLen / 2, maxLen}
 }
 
+// candidateOptimalLengths adds cut-offs for optimal parse on long matches (literary
+// text). Sparse points beyond candidateLengths without full enumeration.
+func candidateOptimalLengths(maxLen int) []int {
+	if maxLen <= 80 {
+		return candidateLengths(maxLen)
+	}
+	out := []int{lzmaMinMatch, maxLen / 4, maxLen / 2, (maxLen * 3) / 4, maxLen}
+	seen := make(map[int]bool, len(out)+8)
+	uniq := out[:0]
+	for _, l := range out {
+		if l < lzmaMinMatch || l > maxLen || seen[l] {
+			continue
+		}
+		seen[l] = true
+		uniq = append(uniq, l)
+	}
+	for l := 32; l < maxLen; l += 32 {
+		if !seen[l] && l >= lzmaMinMatch {
+			seen[l] = true
+			uniq = append(uniq, l)
+		}
+	}
+	if !seen[maxLen] {
+		uniq = append(uniq, maxLen)
+	}
+	for i := 1; i < len(uniq); i++ {
+		for j := i; j > 0 && uniq[j] < uniq[j-1]; j-- {
+			uniq[j], uniq[j-1] = uniq[j-1], uniq[j]
+		}
+	}
+	return uniq
+}
+
 // candidateMatchLengths enumerates short match cut-offs densely for the greedy
 // parser. JSON/log lines often share key prefixes but diverge on values; a
 // shorter nearby match can beat a longer one that crosses the changing field.

@@ -186,8 +186,11 @@ func (enc *lzmaEncoder) optimalStep() bool {
 		// Normal matches (cached for this window)
 		for _, m := range matchCache[cur] {
 			lens := candidateLengths(m.length)
-			if m.length >= optimalMatchDenseMin && m.length <= optimalMatchDenseMax {
+			switch {
+			case m.length >= optimalMatchDenseMin && m.length <= optimalMatchDenseMax:
 				lens = candidateMatchLengths(m.length)
+			case m.length > optimalMatchDenseMax:
+				lens = candidateOptimalLengths(m.length)
 			}
 			for _, l := range lens {
 				if cur+l > remain {
