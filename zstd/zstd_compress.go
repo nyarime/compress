@@ -20,7 +20,7 @@ const zstdMaxBlock = 512 * 1024
 // level: 1 (fastest) to 19 (best compression). Default 3 if 0.
 func ZstdCompress(src []byte, level int) []byte {
 	if len(src) > 512*1024 {
-		return ZstdCompressWithWindow(src, level)
+		return zstdCompressFrame(src, level)
 	}
 	return ZstdCompressWithDict(src, level, nil)
 }
@@ -65,6 +65,7 @@ func zstdCompressFrameWithDict(src []byte, level int, dict []byte) []byte {
 	// Compress as single block with dict prefix
 	const maxBlock = zstdMaxBlock
 	var enc zstdEncoderState
+	enc.resetFrameBlocks()
 	// Seed window with dict
 	enc.seedWindow(dict)
 
@@ -85,6 +86,7 @@ func zstdCompressFrameWithDict(src []byte, level int, dict []byte) []byte {
 			out = append(out, byte(bh), byte(bh>>8), byte(bh>>16))
 			out = append(out, compressed...)
 		} else {
+			enc.recordFrameBlock(block, false)
 			bh := uint32(len(block)) << 3
 			if last {
 				bh |= 1
@@ -128,6 +130,10 @@ func zstdRawFrame(src []byte) []byte {
 // ZstdCompressWithWindow compresses data using inter-block windowed matching.
 // Blocks within the frame can reference data from previous blocks via a
 // sliding window, improving compression for data with cross-block repetition.
+//
+// Note: large inputs currently use zstdCompressFrame (512KB blocks) rather
+// than the experimental windowed encoder, which remains available internally
+// for future cross-block ratio work.
 func ZstdCompressWithWindow(src []byte, level int) []byte {
 	if level <= 0 {
 		level = 3
@@ -140,6 +146,9 @@ func ZstdCompressWithWindow(src []byte, level int) []byte {
 	}
 	if len(src) <= 16 {
 		return zstdRawFrame(src)
+	}
+	if len(src) > 512*1024 {
+		return zstdCompressFrame(src, level)
 	}
 	return zstdCompressFrameWindowed(src, level)
 }
@@ -251,6 +260,7 @@ func zstdCompressFrameWindowed(src []byte, level int) []byte {
 
 	const maxBlock = zstdMaxBlock
 	var enc zstdEncoderState
+	enc.resetFrameBlocks()
 
 	for i := 0; i < len(src); {
 		end := i + maxBlock
@@ -269,6 +279,7 @@ func zstdCompressFrameWindowed(src []byte, level int) []byte {
 			out = append(out, byte(bh), byte(bh>>8), byte(bh>>16))
 			out = append(out, compressed...)
 		} else {
+			enc.recordFrameBlock(block, false)
 			bh := uint32(len(block)) << 3
 			if last {
 				bh |= 1
@@ -327,14 +338,10 @@ func zstdTryCompressBlock(src []byte, level int) []byte {
 	// Safety: build a minimal frame and verify roundtrip
 	var verify []byte
 	verify = zstdAppendU32(verify, zstdMagic)
-	if len(src) <= 255 {
-		verify = append(verify, 0x20) // single segment, fcs=0 (1 byte)
-		verify = append(verify, byte(len(src)))
-	} else {
-		verify = append(verify, 0x60) // single segment, fcs=1 (2 bytes)
-		sz := uint16(len(src) - 256)
-		verify = append(verify, byte(sz), byte(sz>>8))
-	}
+	fhd, fcs := zstdMakeFCS(uint64(len(src)))
+	fhd |= 1 << 5 // single segment
+	verify = append(verify, fhd)
+	verify = append(verify, fcs...)
 	bh := uint32(1) | uint32(2<<1) | (uint32(len(result)) << 3)
 	verify = append(verify, byte(bh), byte(bh>>8), byte(bh>>16))
 	verify = append(verify, result...)
@@ -520,7 +527,25 @@ type zstdEncoderState struct {
 	window        []byte  // sliding window of recent uncompressed data
 	ht            []int32 // persistent hash table
 	htReady       bool
-	repeatOffsets [3]int // repeat offsets persisted across blocks
+	repeatOffsets [3]int   // repeat offsets persisted across blocks
+	frameBlocks   []byte   // block headers + payloads emitted earlier in this frame
+}
+
+func (s *zstdEncoderState) resetFrameBlocks() {
+	s.frameBlocks = s.frameBlocks[:0]
+}
+
+// recordFrameBlock appends a non-terminal block header + payload to frameBlocks.
+func (s *zstdEncoderState) recordFrameBlock(payload []byte, compressed bool) {
+	var bh uint32
+	if compressed {
+		bh = uint32(2 << 1)
+	} else {
+		bh = 0
+	}
+	bh |= uint32(len(payload)) << 3
+	s.frameBlocks = append(s.frameBlocks, byte(bh), byte(bh>>8), byte(bh>>16))
+	s.frameBlocks = append(s.frameBlocks, payload...)
 }
 
 // seedWindow initialises the window with dictionary/prefix data without
@@ -601,6 +626,13 @@ func (s *zstdEncoderState) compressBlock(block []byte, level int) []byte {
 		s.ht[h] = int32(i)
 	}
 
+	// Capture repeat-offset state at block start; findSeqsWindowed updates
+	// s.repeatOffsets for the next block.
+	blockRepeatOffsets := s.repeatOffsets
+	if blockRepeatOffsets == ([3]int{}) {
+		blockRepeatOffsets = [3]int{1, 4, 8}
+	}
+
 	// Find sequences in the full window, but only emit for positions >= wOff
 	seqs := s.findSeqsWindowed(wOff, level)
 
@@ -610,57 +642,33 @@ func (s *zstdEncoderState) compressBlock(block []byte, level int) []byte {
 		return nil
 	}
 
-	result := zstdBuildBlock(block, seqs, s.repeatOffsets)
+	result := zstdBuildBlock(block, seqs, blockRepeatOffsets)
 	if result == nil {
 		s.trimWindow()
 		return nil
 	}
 
-	// Verify roundtrip: build a mini-frame containing window prefix (raw) + compressed block
+	// Verify roundtrip against blocks actually emitted earlier in this frame.
 	{
+		totalSize := len(s.window)
 		var verify []byte
 		verify = zstdAppendU32(verify, zstdMagic)
-		totalSize := wOff + len(block)
-		if totalSize <= 255 {
-			verify = append(verify, 0x20)
-			verify = append(verify, byte(totalSize))
-		} else if totalSize <= 65791 {
-			verify = append(verify, 0x60)
-			sz := uint16(totalSize - 256)
-			verify = append(verify, byte(sz), byte(sz>>8))
-		} else {
-			verify = append(verify, 0xA0)
-			sz := uint32(totalSize)
-			verify = append(verify, byte(sz), byte(sz>>8), byte(sz>>16), byte(sz>>24))
-		}
-		// Block 1: raw window prefix
-		if wOff > 0 {
-			winData := s.window[:wOff]
-			for len(winData) > 0 {
-				chunk := winData
-				if len(chunk) > 128*1024 {
-					chunk = winData[:128*1024]
-				}
-				bh := uint32(len(chunk)) << 3 // raw block
-				verify = append(verify, byte(bh), byte(bh>>8), byte(bh>>16))
-				verify = append(verify, chunk...)
-				winData = winData[len(chunk):]
-			}
-		}
-		// Block 2: our compressed block (last)
+		fhd, fcs := zstdMakeFCS(uint64(totalSize))
+		fhd |= 1 << 5 // single segment
+		verify = append(verify, fhd)
+		verify = append(verify, fcs...)
+		verify = append(verify, s.frameBlocks...)
 		bh := uint32(1) | uint32(2<<1) | (uint32(len(result)) << 3)
 		verify = append(verify, byte(bh), byte(bh>>8), byte(bh>>16))
 		verify = append(verify, result...)
 		dec, err := ZstdDecompress(verify)
-		expected := make([]byte, totalSize)
-		copy(expected, s.window[:wOff])
-		copy(expected[wOff:], block)
-		if err != nil || !bytesEqualFast(dec, expected) {
+		if err != nil || !bytesEqualFast(dec, s.window) {
 			s.trimWindow()
 			return nil
 		}
 	}
 
+	s.recordFrameBlock(result, true)
 	s.trimWindow()
 	return result
 }
