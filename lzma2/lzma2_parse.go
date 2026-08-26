@@ -231,6 +231,24 @@ func candidateOptimalLengths(maxLen int) []int {
 	return uniq
 }
 
+// optimalMatchLengths enumerates cut-offs for optimal parse reps and short matches.
+func optimalMatchLengths(maxLen int) []int {
+	if maxLen < lzmaMinMatch {
+		return nil
+	}
+	if maxLen == lzmaMinMatch {
+		return []int{maxLen}
+	}
+	if maxLen <= 32 {
+		out := make([]int, maxLen-lzmaMinMatch+1)
+		for i := range out {
+			out[i] = lzmaMinMatch + i
+		}
+		return out
+	}
+	return candidateLengths(maxLen)
+}
+
 // candidateMatchLengths enumerates short match cut-offs densely for the greedy
 // parser. JSON/log lines often share key prefixes but diverge on values; a
 // shorter nearby match can beat a longer one that crosses the changing field.

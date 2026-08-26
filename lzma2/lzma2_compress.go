@@ -141,6 +141,9 @@ func lzma2CompressSegmentInner(src []byte, opts Lzma2Options) ([]byte, error) {
 	enc.depth = opts.Depth
 	enc.niceLen = opts.NiceLen
 	enc.useOptimal = opts.OptimalParse
+	if enc.useOptimal {
+		enc.initChain()
+	}
 
 	var out []byte
 	first := true
@@ -481,6 +484,13 @@ type lzmaEncoder struct {
 	hashTable  []int32 // hash4 → newest position
 	hashPos    int     // next position not yet indexed
 
+	// Hash chain for optimal parse (O(1) insert; overlay lookahead without rewind).
+	chainPrev []int32
+	optHead4  []int32
+	optHead2  []int32
+	optHead3  []int32
+	optWinPrev []int32
+
 	// Optimal parse buffers
 	useOptimal   bool
 	optBuf       []lzmaOptNode
@@ -580,6 +590,10 @@ func (enc *lzmaEncoder) advanceHash(end int) {
 	if end > len(enc.src) {
 		end = len(enc.src)
 	}
+	if enc.useOptimal && enc.chainPrev != nil {
+		enc.advanceHashChain(end)
+		return
+	}
 	for p := enc.hashPos; p < end; p++ {
 		enc.bt4Insert(p)
 	}
@@ -620,6 +634,9 @@ func (enc *lzmaEncoder) findMatchAt(pos int) (dist uint32, length int) {
 // The result aliases scratch space on the encoder and is valid until the next
 // call. Positions up to pos must already be indexed; see advanceHash.
 func (enc *lzmaEncoder) findMatchesAt(pos int) []lzmaMatch {
+	if enc.useOptimal && enc.chainPrev != nil {
+		return enc.chainFindMatchesAt(pos, enc.hashTable, enc.hash2Table, enc.hash3Table, nil, 0)
+	}
 	return enc.bt4FindMatches(pos)
 }
 

@@ -4,9 +4,9 @@ package lzma2
 //
 // The greedy parser in lzma2_parse.go only looks one literal ahead. Optimal
 // parsing keeps a dynamic-programming table of the cheapest path to each
-// offset within a lookahead window, then encodes the best end point and walks
-// back. This is what 7-Zip does at high levels and is the main reason short
-// nearby matches stop beating longer distant ones.
+// offset within a lookahead window, then encodes the first move on that path
+// (7-Zip/xz style). Lookahead match finding uses a hash-chain overlay so the
+// committed BT4/chain index is not polluted — no rewindMatchFinder per step.
 
 const (
 	lzmaOptimumWindow    = 4096
@@ -44,6 +44,9 @@ func (enc *lzmaEncoder) optimumWindow() int {
 }
 
 func (enc *lzmaEncoder) cacheMatchesForWindow(remain int) [][]lzmaMatch {
+	if enc.useOptimal && enc.chainPrev != nil {
+		return enc.cacheMatchesWindowOverlay(remain)
+	}
 	if cap(enc.optMatchCache) < remain+1 {
 		enc.optMatchCache = make([][]lzmaMatch, remain+1)
 	}
@@ -51,9 +54,6 @@ func (enc *lzmaEncoder) cacheMatchesForWindow(remain int) [][]lzmaMatch {
 	for i := range cache {
 		cache[i] = nil
 	}
-	// Index only positions before each search point. Pre-indexing the whole
-	// window would insert future bytes into the hash heads and produce bogus
-	// forward references with huge distances.
 	for cur := 0; cur <= remain; cur++ {
 		enc.advanceHash(enc.pos + cur)
 		cache[cur] = append([]lzmaMatch(nil), enc.findMatchesAt(enc.pos+cur)...)
@@ -89,8 +89,8 @@ func (enc *lzmaEncoder) encodeOptimal() {
 	}
 }
 
-// optimalStep parses up to lzmaOptimumWindow bytes from enc.pos, encodes the
-// cheapest path found, and returns false if nothing was encoded (fallback).
+// optimalStep parses up to optimumWindow bytes from enc.pos, encodes the first
+// move on the cheapest path, and returns false if nothing was encoded.
 func (enc *lzmaEncoder) optimalStep() bool {
 	remain := enc.optimumWindow()
 	if remain <= 1 {
@@ -114,7 +114,6 @@ func (enc *lzmaEncoder) optimalStep() bool {
 	}
 
 	matchCache := enc.cacheMatchesForWindow(remain)
-	enc.rewindMatchFinder(enc.pos)
 
 	numPosStates := uint32(1) << enc.pb
 	enc.matchLen.refreshAllLenPrices(numPosStates)
@@ -130,7 +129,6 @@ func (enc *lzmaEncoder) optimalStep() bool {
 
 		posState := uint32(basePos) & ((1 << enc.pb) - 1)
 
-		// Literal → cur+1
 		litPrice := opt[cur].price + enc.priceLiteral(basePos)
 		if litPrice < opt[cur+1].price {
 			opt[cur+1] = lzmaOptNode{
@@ -142,7 +140,6 @@ func (enc *lzmaEncoder) optimalStep() bool {
 			}
 		}
 
-		// Short rep → cur+1
 		if enc.repMatchesAt(basePos, int(enc.reps[0]), 1) {
 			p := opt[cur].price + enc.priceShortRep(posState)
 			if p < opt[cur+1].price {
@@ -156,7 +153,6 @@ func (enc *lzmaEncoder) optimalStep() bool {
 			}
 		}
 
-		// Repeated matches: price every rep slot that reaches the frontier.
 		bestRep, bestRepLen := enc.findRepMatchAt(basePos, &opt[cur].reps)
 		for repIdx := 0; repIdx < 4; repIdx++ {
 			repLen := enc.repLengthAt(basePos, int(opt[cur].reps[repIdx]))
@@ -166,7 +162,7 @@ func (enc *lzmaEncoder) optimalStep() bool {
 			if bestRep >= 0 && repIdx != bestRep && repLen < bestRepLen {
 				continue
 			}
-			for _, l := range candidateLengths(repLen) {
+			for _, l := range optimalMatchLengths(repLen) {
 				if cur+l > remain {
 					continue
 				}
@@ -183,14 +179,19 @@ func (enc *lzmaEncoder) optimalStep() bool {
 			}
 		}
 
-		// Normal matches (cached for this window)
 		for _, m := range matchCache[cur] {
-			lens := candidateLengths(m.length)
-			switch {
-			case m.length >= optimalMatchDenseMin && m.length <= optimalMatchDenseMax:
-				lens = candidateMatchLengths(m.length)
-			case m.length > optimalMatchDenseMax:
-				lens = candidateOptimalLengths(m.length)
+			maxL := m.length
+			if cur+maxL > remain {
+				maxL = remain - cur
+			}
+			if maxL < lzmaMinMatch {
+				continue
+			}
+			lens := optimalMatchLengths(maxL)
+			if m.length >= optimalMatchDenseMin && m.length <= optimalMatchDenseMax {
+				lens = candidateMatchLengths(maxL)
+			} else if m.length > optimalMatchDenseMax {
+				lens = candidateOptimalLengths(maxL)
 			}
 			for _, l := range lens {
 				if cur+l > remain {
@@ -215,7 +216,6 @@ func (enc *lzmaEncoder) optimalStep() bool {
 		if opt[cur].price >= lzmaOptimumInf {
 			continue
 		}
-		// Minimize price per byte; tie-break toward longer advances.
 		if opt[cur].price*uint32(bestCur) <= opt[bestCur].price*uint32(cur) {
 			bestCur = cur
 		}
@@ -224,7 +224,6 @@ func (enc *lzmaEncoder) optimalStep() bool {
 		return false
 	}
 
-	// Collect moves by walking back from bestCur.
 	moves := enc.optMoves[:0]
 	for cur := bestCur; cur > 0; {
 		moves = append(moves, opt[cur].move)
@@ -235,22 +234,24 @@ func (enc *lzmaEncoder) optimalStep() bool {
 	}
 	enc.optMoves = moves
 
-	// DP left enc.state/reps at the last explored node; restore the live
-	// values at enc.pos before actually encoding the chosen path.
 	enc.state = opt[0].state
 	enc.reps = opt[0].reps
 
 	for _, m := range moves {
-		switch m.kind {
-		case moveLiteral:
-			enc.encodeLiteral(enc.src[enc.pos])
-		case moveShortRep:
-			enc.encodeRepMatch(0, 1)
-		case moveRep:
-			enc.encodeRepMatch(m.repIdx, m.length)
-		default:
-			enc.encodeMatch(m.dist, m.length)
-		}
+		enc.encodeOptMove(m)
 	}
 	return true
+}
+
+func (enc *lzmaEncoder) encodeOptMove(m lzmaMove) {
+	switch m.kind {
+	case moveLiteral:
+		enc.encodeLiteral(enc.src[enc.pos])
+	case moveShortRep:
+		enc.encodeRepMatch(0, 1)
+	case moveRep:
+		enc.encodeRepMatch(m.repIdx, m.length)
+	default:
+		enc.encodeMatch(m.dist, m.length)
+	}
 }
