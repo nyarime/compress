@@ -112,6 +112,10 @@ func lzma2SegmentBounds(n int) [][2]int {
 // lzma2CompressSegment emits the chunks for one independent segment, without
 // the stream end marker. Every segment starts with a dictionary reset, since
 // the worker never saw the bytes before it.
+//
+// When OptimalParse is set, encode both greedy and optimal and keep the
+// smaller output. Optimal can lose to greedy on mixed/structured corpora;
+// dual-encode is the safe default for level 8–9.
 func lzma2CompressSegment(src []byte, opts Lzma2Options) ([]byte, error) {
 	if opts.OptimalParse {
 		greedy := opts
