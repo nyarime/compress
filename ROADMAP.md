@@ -12,8 +12,8 @@ here as **v0.x** bumps without changing NYA CompressionID 6 payloads.
 | --- | --- | --- |
 | **0** | Migrate house zstd + lzma2 from nya (v0.1.0) | Done |
 | **1** | Level 8–9 optimal parse + public `bench_7z` harness | Done (optimal guarded: pick min vs greedy) |
-| **2** | SIMD match extend (amd64/arm64), lazy depth tuned per level | Planned |
-| **3** | Solid-aware dict + rep chain polish (7z-style price model) | Planned |
+| **2** | SIMD match extend (amd64/arm64), lazy depth tuned per level | Done |
+| **3** | Solid-aware dict + rep chain polish (7z-style price model) | In progress (greedy all-rep) |
 | **4** | Corpus gates: ≤7z ratio on Silesia + enwik9 @ level 9 solid | Target |
 
 ## How we measure
@@ -36,7 +36,11 @@ Compare **compressed size % of raw** on the same corpus; 7z command baseline:
 
 - **Optimal parse** lookahead must not leave the match finder indexed past
   `enc.pos`; `rewindMatchFinder` restores before encode (fixed dickens regression).
-- **Silesia dickens** still ~9pp behind 7z single-file LZMA2 — solid archive + dict next.
+- **Optimal vs greedy**: `lzma2CompressSegment` keeps dual-encode min-size pick
+  when `OptimalParse` is set — greedy still wins on some mixed solid corpora.
+- **Silesia dickens** still ~9pp behind 7z single-file LZMA2 — gap is encoder
+  model quality vs xz/7z (depth/niceLen sweeps plateau); needs match-finder and
+  optimal length enumeration work, not parameter tuning alone.
 
 - On-disk NYA LZMA2 stream format unchanged (raw LZMA2, xz-compatible decode).
 - Learn from 7-Zip / xz / klauspost **algorithms and benches**, not copy source.

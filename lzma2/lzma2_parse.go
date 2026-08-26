@@ -86,8 +86,6 @@ func (enc *lzmaEncoder) bestMoveAt(pos int) lzmaMove {
 	}
 
 	if repIdx, repLen := enc.findRepMatchAt(pos, &enc.reps); repIdx >= 0 {
-		// Shorter forms of the same repeat are sometimes cheaper per byte,
-		// so price a few lengths rather than only the longest.
 		for _, l := range candidateLengths(repLen) {
 			consider(lzmaMove{
 				kind:   moveRep,
