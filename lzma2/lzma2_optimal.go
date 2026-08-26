@@ -25,7 +25,7 @@ type lzmaOptNode struct {
 func (enc *lzmaEncoder) optimumWindow() int {
 	w := lzmaOptimumWindow
 	if enc.depth >= 256 {
-		w = 2048
+		w = 512
 	} else if enc.depth >= 128 {
 		w = lzmaOptimumWindowMax
 	} else if enc.depth >= 64 {
@@ -84,8 +84,10 @@ func (enc *lzmaEncoder) encodeOptimal() {
 	}
 }
 
-// optimalStep parses up to lzmaOptimumWindow bytes from enc.pos, encodes the
-// cheapest path found, and returns false if nothing was encoded (fallback).
+// optimalStep parses up to optimumWindow bytes from enc.pos, encodes the first
+// move on the cheapest path (7-Zip/xz style), and returns false if nothing
+// was encoded. Whole-window commits mis-order paths once length tables enable
+// deeper enumeration; dual-encode then falls back to greedy.
 func (enc *lzmaEncoder) optimalStep() bool {
 	remain := enc.optimumWindow()
 	if remain <= 1 {
@@ -173,7 +175,7 @@ func (enc *lzmaEncoder) optimalStep() bool {
 			if repLen < lzmaMinMatch {
 				continue
 			}
-			for _, l := range candidateLengths(repLen) {
+			for _, l := range optimalMatchLengths(repLen) {
 				if cur+l > remain {
 					continue
 				}
@@ -192,7 +194,11 @@ func (enc *lzmaEncoder) optimalStep() bool {
 
 		// Normal matches (cached for this window)
 		for _, m := range matchCache[cur] {
-			for _, l := range candidateLengths(m.length) {
+			maxL := m.length
+			if cur+maxL > remain {
+				maxL = remain - cur
+			}
+			for _, l := range optimalMatchLengths(maxL) {
 				if cur+l > remain {
 					continue
 				}
@@ -215,7 +221,6 @@ func (enc *lzmaEncoder) optimalStep() bool {
 		if opt[cur].price >= lzmaOptimumInf {
 			continue
 		}
-		// Minimize price per byte; tie-break toward longer advances.
 		if opt[cur].price*uint32(bestCur) <= opt[bestCur].price*uint32(cur) {
 			bestCur = cur
 		}
@@ -224,33 +229,41 @@ func (enc *lzmaEncoder) optimalStep() bool {
 		return false
 	}
 
-	// Collect moves by walking back from bestCur.
-	moves := enc.optMoves[:0]
-	for cur := bestCur; cur > 0; {
-		moves = append(moves, opt[cur].move)
+	cur := bestCur
+	for opt[cur].prev > 0 {
 		cur = opt[cur].prev
 	}
-	for i, j := 0, len(moves)-1; i < j; i, j = i+1, j-1 {
-		moves[i], moves[j] = moves[j], moves[i]
+	move := opt[cur].move
+	if move.length <= 0 {
+		return false
 	}
-	enc.optMoves = moves
 
-	// DP left enc.state/reps at the last explored node; restore the live
-	// values at enc.pos before actually encoding the chosen path.
 	enc.state = opt[0].state
 	enc.reps = opt[0].reps
-
-	for _, m := range moves {
-		switch m.kind {
-		case moveLiteral:
-			enc.encodeLiteral(enc.src[enc.pos])
-		case moveShortRep:
-			enc.encodeRepMatch(0, 1)
-		case moveRep:
-			enc.encodeRepMatch(m.repIdx, m.length)
-		default:
-			enc.encodeMatch(m.dist, m.length)
-		}
-	}
+	enc.encodeOptMove(move)
 	return true
+}
+
+func (enc *lzmaEncoder) encodeOptMove(m lzmaMove) {
+	switch m.kind {
+	case moveLiteral:
+		enc.encodeLiteral(enc.src[enc.pos])
+	case moveShortRep:
+		enc.encodeRepMatch(0, 1)
+	case moveRep:
+		enc.encodeRepMatch(m.repIdx, m.length)
+	default:
+		enc.encodeMatch(m.dist, m.length)
+	}
+}
+
+func optimalMatchLengths(maxLen int) []int {
+	if maxLen <= 32 {
+		out := make([]int, maxLen-lzmaMinMatch+1)
+		for i := range out {
+			out[i] = lzmaMinMatch + i
+		}
+		return out
+	}
+	return candidateLengths(maxLen)
 }
