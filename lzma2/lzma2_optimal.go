@@ -111,6 +111,10 @@ func (enc *lzmaEncoder) optimalStep() bool {
 	matchCache := enc.cacheMatchesForWindow(remain)
 	enc.rewindMatchFinder(enc.pos)
 
+	numPosStates := uint32(1) << enc.pb
+	enc.matchLen.refreshAllLenPrices(numPosStates)
+	enc.repLen.refreshAllLenPrices(numPosStates)
+
 	for cur := 0; cur < remain; cur++ {
 		if opt[cur].price >= lzmaOptimumInf {
 			continue
@@ -147,13 +151,33 @@ func (enc *lzmaEncoder) optimalStep() bool {
 			}
 		}
 
-		// Repeated matches
-		if repIdx, repLen := enc.findRepMatchAt(basePos, &opt[cur].reps); repIdx >= 0 {
+		// Repeated matches: price every rep slot, not only the longest.
+		remaining := enc.limit - basePos
+		maxRepLen := lzmaMaxMatch
+		if remaining < maxRepLen {
+			maxRepLen = remaining
+		}
+		for repIdx := 0; repIdx < 4; repIdx++ {
+			d := int(opt[cur].reps[repIdx])
+			if d >= basePos || d < 0 {
+				continue
+			}
+			cpos := basePos - d - 1
+			if cpos < 0 {
+				continue
+			}
+			repLen := 0
+			for repLen < maxRepLen && enc.src[cpos+repLen] == enc.src[basePos+repLen] {
+				repLen++
+			}
+			if repLen < lzmaMinMatch {
+				continue
+			}
 			for _, l := range candidateLengths(repLen) {
 				if cur+l > remain {
 					continue
 				}
-				p := opt[cur].price + enc.priceRep(repIdx, l, posState)
+				p := opt[cur].price + enc.priceRepTable(repIdx, l, posState)
 				if p < opt[cur+l].price {
 					opt[cur+l] = lzmaOptNode{
 						price: p,
@@ -172,7 +196,7 @@ func (enc *lzmaEncoder) optimalStep() bool {
 				if cur+l > remain {
 					continue
 				}
-				p := opt[cur].price + enc.priceMatch(m.dist, l, posState)
+				p := opt[cur].price + enc.priceMatchTable(m.dist, l, posState)
 				if p < opt[cur+l].price {
 					opt[cur+l] = lzmaOptNode{
 						price: p,
