@@ -14,6 +14,11 @@ const (
 	lzmaOptimumInf       = ^uint32(0) >> 1
 )
 
+// optimalMatchDenseMin/Max select a mid-length band (typical JSON/log line fields)
+// for dense cut-offs without disturbing very short reps or long text matches.
+const optimalMatchDenseMin = 17
+const optimalMatchDenseMax = 80
+
 type lzmaOptNode struct {
 	price uint32
 	state uint32
@@ -151,26 +156,14 @@ func (enc *lzmaEncoder) optimalStep() bool {
 			}
 		}
 
-		// Repeated matches: price every rep slot, not only the longest.
-		remaining := enc.limit - basePos
-		maxRepLen := lzmaMaxMatch
-		if remaining < maxRepLen {
-			maxRepLen = remaining
-		}
+		// Repeated matches: price every rep slot that reaches the frontier.
+		bestRep, bestRepLen := enc.findRepMatchAt(basePos, &opt[cur].reps)
 		for repIdx := 0; repIdx < 4; repIdx++ {
-			d := int(opt[cur].reps[repIdx])
-			if d >= basePos || d < 0 {
-				continue
-			}
-			cpos := basePos - d - 1
-			if cpos < 0 {
-				continue
-			}
-			repLen := 0
-			for repLen < maxRepLen && enc.src[cpos+repLen] == enc.src[basePos+repLen] {
-				repLen++
-			}
+			repLen := enc.repLengthAt(basePos, int(opt[cur].reps[repIdx]))
 			if repLen < lzmaMinMatch {
+				continue
+			}
+			if bestRep >= 0 && repIdx != bestRep && repLen < bestRepLen {
 				continue
 			}
 			for _, l := range candidateLengths(repLen) {
@@ -192,7 +185,11 @@ func (enc *lzmaEncoder) optimalStep() bool {
 
 		// Normal matches (cached for this window)
 		for _, m := range matchCache[cur] {
-			for _, l := range candidateLengths(m.length) {
+			lens := candidateLengths(m.length)
+			if m.length >= optimalMatchDenseMin && m.length <= optimalMatchDenseMax {
+				lens = candidateMatchLengths(m.length)
+			}
+			for _, l := range lens {
 				if cur+l > remain {
 					continue
 				}

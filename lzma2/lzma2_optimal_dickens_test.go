@@ -1,6 +1,8 @@
 package lzma2
 
-import "testing"
+import (
+	"testing"
+)
 
 func TestOptimalBeatsGreedyOnDickensSlice(t *testing.T) {
 	if testing.Short() {

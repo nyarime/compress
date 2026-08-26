@@ -86,6 +86,8 @@ func (enc *lzmaEncoder) bestMoveAt(pos int) lzmaMove {
 	}
 
 	if repIdx, repLen := enc.findRepMatchAt(pos, &enc.reps); repIdx >= 0 {
+		// Shorter forms of the same repeat are sometimes cheaper per byte,
+		// so price a few lengths rather than only the longest.
 		for _, l := range candidateLengths(repLen) {
 			consider(lzmaMove{
 				kind:   moveRep,
@@ -194,6 +196,68 @@ func candidateLengths(maxLen int) []int {
 		return []int{lzmaMinMatch, maxLen}
 	}
 	return []int{lzmaMinMatch, maxLen / 2, maxLen}
+}
+
+// candidateMatchLengths enumerates short match cut-offs densely for the greedy
+// parser. JSON/log lines often share key prefixes but diverge on values; a
+// shorter nearby match can beat a longer one that crosses the changing field.
+func candidateMatchLengths(maxLen int) []int {
+	if maxLen <= lzmaMinMatch {
+		return []int{maxLen}
+	}
+	if maxLen <= 16 {
+		out := make([]int, 0, maxLen-lzmaMinMatch+1)
+		for l := lzmaMinMatch; l <= maxLen; l++ {
+			out = append(out, l)
+		}
+		return out
+	}
+	out := make([]int, 0, 28)
+	for l := lzmaMinMatch; l <= 16; l++ {
+		out = append(out, l)
+	}
+	for _, l := range []int{20, 24, 28, 32, 40, 48, 64, 80, 96, maxLen / 4, maxLen / 2, (maxLen * 3) / 4, maxLen} {
+		if l > 16 && l <= maxLen {
+			out = append(out, l)
+		}
+	}
+	if out[len(out)-1] != maxLen {
+		out = append(out, maxLen)
+	}
+	for i := 1; i < len(out); i++ {
+		for j := i; j > 0 && out[j] < out[j-1]; j-- {
+			out[j], out[j-1] = out[j-1], out[j]
+		}
+	}
+	n := 1
+	for i := 1; i < len(out); i++ {
+		if out[i] != out[n-1] {
+			out[n] = out[i]
+			n++
+		}
+	}
+	return out[:n]
+}
+
+// repLengthAt returns how many bytes match at pos for 0-based distance dist.
+func (enc *lzmaEncoder) repLengthAt(pos, dist int) int {
+	if dist >= pos || dist < 0 {
+		return 0
+	}
+	cpos := pos - dist - 1
+	if cpos < 0 {
+		return 0
+	}
+	remaining := enc.limit - pos
+	maxLen := lzmaMaxMatch
+	if remaining < maxLen {
+		maxLen = remaining
+	}
+	ml := 0
+	for ml < maxLen && enc.src[cpos+ml] == enc.src[pos+ml] {
+		ml++
+	}
+	return ml
 }
 
 // repMatchesAt reports whether the n bytes at pos repeat the ones at the
