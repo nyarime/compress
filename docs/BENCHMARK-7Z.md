@@ -69,6 +69,19 @@ structured_text raw=420000 nya_lzma2=51840 (12.3%) 7z_mx9=46620 (11.1%) gap=+1.2
 
 Phase 4 target: `gap ≤ 0` on Silesia slices and enwik9-style corpora at level 9.
 
+## Snapshot (Aug 2026, v0.2.6)
+
+| corpus | raw | nya% | 7z% | gap |
+| --- | ---: | ---: | ---: | ---: |
+| structured_text | 520270 | 1.1 | 1.6 | −0.5pp |
+| repeating_pattern | 252000 | 0.1 | 0.1 | −0.1pp |
+| pseudo_enwik | 2430686 | 0.7 | 1.1 | −0.5pp |
+| mixed_json_log | 448585 | 7.1 | 5.0 | +2.1pp |
+| low_entropy_binary | 120000 | 0.2 | 0.4 | −0.1pp |
+| silesia_dickens_slice | 1048576 | 38.3 | 29.6 | +8.8pp |
+
+Regenerate: `go test ./lzma2 -run TestBenchVs7zCorpora -count=1 -timeout 15m -v`
+
 ## Silesia download
 
 `fetchSilesiaDickensSlice()` tries direct mirrors, then downloads
