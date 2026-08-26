@@ -209,7 +209,8 @@ func (enc *lzmaEncoder) bt4FindMatches(pos int) []lzmaMatch {
 	h4 := enc.hash4(pos)
 	curMatch := enc.hashTable[h4]
 
-	bestLen := 1
+	// len0 is the match length inherited from the parent tree node (7-Zip BT4).
+	len0 := 0
 	count := enc.depth
 	for curMatch >= int32(matchMin) && count > 0 {
 		count--
@@ -219,23 +220,37 @@ func (enc *lzmaEncoder) bt4FindMatches(pos int) []lzmaMatch {
 		}
 		cpos := int(curMatch)
 		src := enc.src
+		cyc := curMatch % int32(enc.cyclicSize)
 
-		if bestLen > 1 && src[cpos+bestLen-1] != src[pos+bestLen-1] {
-			curMatch = enc.son[(curMatch%int32(enc.cyclicSize))*2]
+		if len0 > 0 && src[cpos+len0-1] != src[pos+len0-1] {
+			if src[cpos+len0-1] < src[pos+len0-1] {
+				curMatch = enc.son[cyc*2+1]
+			} else {
+				curMatch = enc.son[cyc*2]
+			}
+			len0 = 0
 			continue
 		}
 
-		ml := lzmaMatchLen(src, pos, cpos, maxLen)
-		if ml > bestLen {
-			bestLen = ml
-			if ml >= lzmaMinMatch {
-				enc.appendMatchFrontier(uint32(delta-1), ml)
-			}
-			if ml >= maxLen || ml >= enc.niceLen {
-				break
-			}
+		ml := len0 + lzmaMatchLen(src, pos+len0, cpos+len0, maxLen-len0)
+		if ml >= lzmaMinMatch {
+			enc.appendMatchFrontier(uint32(delta-1), ml)
 		}
-		curMatch = enc.son[(curMatch%int32(enc.cyclicSize))*2]
+		if ml >= maxLen || ml >= enc.niceLen {
+			break
+		}
+
+		len0 = ml
+		if cpos+ml >= len(src) || pos+ml >= len(src) {
+			break
+		}
+		if src[cpos+ml] > src[pos+ml] {
+			curMatch = enc.son[cyc*2]
+		} else if src[cpos+ml] < src[pos+ml] {
+			curMatch = enc.son[cyc*2+1]
+		} else {
+			curMatch = enc.son[cyc*2]
+		}
 	}
 
 	// Sort by length ascending for the parser.
