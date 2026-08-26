@@ -350,6 +350,9 @@ type lzmaLenEncoder struct {
 	low     [lzmaNumPosStatesMax][]uint16
 	mid     [lzmaNumPosStatesMax][]uint16
 	high    []uint16
+	// prices caches length coding costs per posState; refreshed once per
+	// optimalStep, not on every encode (greedy keeps using price()).
+	prices [lzmaNumPosStatesMax][lzmaMaxMatch - lzmaMatchLenMin + 1]uint32
 }
 
 func newLzmaLenEncoder() *lzmaLenEncoder {
@@ -371,6 +374,34 @@ func (le *lzmaLenEncoder) reset() {
 		initProbs(le.mid[i])
 	}
 	initProbs(le.high)
+}
+
+// refreshAllLenPrices rebuilds length-price tables for every posState from the
+// live probability models. Called at the start of each optimalStep.
+func (le *lzmaLenEncoder) refreshAllLenPrices(numPosStates uint32) {
+	a0 := priceBit(le.choice, 0)
+	a1 := priceBit(le.choice, 1)
+	b0 := a1 + priceBit(le.choice2, 0)
+	b1 := a1 + priceBit(le.choice2, 1)
+	tableSize := uint32(lzmaMaxMatch - lzmaMatchLenMin + 1)
+	for ps := uint32(0); ps < numPosStates; ps++ {
+		prices := le.prices[ps][:tableSize]
+		var i uint32
+		for i = 0; i < lzmaLenNumLowSyms; i++ {
+			prices[i] = a0 + priceBitTree(le.low[ps], lzmaLenNumLowBits, i)
+		}
+		for ; i < lzmaLenNumLowSyms+lzmaLenNumMidSyms; i++ {
+			prices[i] = b0 + priceBitTree(le.mid[ps], lzmaLenNumMidBits, i-lzmaLenNumLowSyms)
+		}
+		for ; i < tableSize; i++ {
+			prices[i] = b1 + priceBitTree(le.high, lzmaLenNumHighBits, i-lzmaLenNumLowSyms-lzmaLenNumMidSyms)
+		}
+	}
+}
+
+// priceTable returns the cached cost for match length (absolute, >= 2).
+func (le *lzmaLenEncoder) priceTable(length, posState uint32) uint32 {
+	return le.prices[posState][length-lzmaMatchLenMin]
 }
 
 func (le *lzmaLenEncoder) encode(rc *rangeEncoder, length uint32, posState uint32) {

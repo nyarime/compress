@@ -172,12 +172,45 @@ func (enc *lzmaEncoder) priceMatch(dist uint32, length int, posState uint32) uin
 	return price
 }
 
+// priceMatchTable is priceMatch using cached length costs (optimal parse).
+func (enc *lzmaEncoder) priceMatchTable(dist uint32, length int, posState uint32) uint32 {
+	price := priceBit(enc.isMatch[(enc.state<<lzmaNumPosBitsMax)+posState], 1)
+	price += priceBit(enc.isRep[enc.state], 0)
+	price += enc.matchLen.priceTable(uint32(length), posState)
+
+	lenState := getLenToPosState(uint32(length))
+	distSlot := getDistSlot(dist)
+	price += priceBitTree(enc.posSlot[lenState], 6, distSlot)
+
+	if distSlot >= lzmaStartPosModelIndex {
+		numDirectBits := (distSlot >> 1) - 1
+		base := (2 | (distSlot & 1)) << numDirectBits
+		reduced := dist - base
+		if distSlot < lzmaEndPosModelIndex {
+			price += priceBitTreeReverseOffset(enc.posSpecial[:], int(base)-int(distSlot), int(numDirectBits), reduced)
+		} else {
+			price += (numDirectBits - lzmaNumAlignBits) * lzmaPriceOneBit
+			price += priceBitTreeReverse(enc.posAlign[:], lzmaNumAlignBits, reduced&((1<<lzmaNumAlignBits)-1))
+		}
+	}
+	return price
+}
+
 // priceRep mirrors lzmaEncoder.encodeRepMatch for length >= 2.
 func (enc *lzmaEncoder) priceRep(repIdx int, length int, posState uint32) uint32 {
 	price := priceBit(enc.isMatch[(enc.state<<lzmaNumPosBitsMax)+posState], 1)
 	price += priceBit(enc.isRep[enc.state], 1)
 	price += enc.priceRepIndex(repIdx, posState, false)
 	price += enc.repLen.price(uint32(length), posState)
+	return price
+}
+
+// priceRepTable is priceRep using cached length costs (optimal parse).
+func (enc *lzmaEncoder) priceRepTable(repIdx int, length int, posState uint32) uint32 {
+	price := priceBit(enc.isMatch[(enc.state<<lzmaNumPosBitsMax)+posState], 1)
+	price += priceBit(enc.isRep[enc.state], 1)
+	price += enc.priceRepIndex(repIdx, posState, false)
+	price += enc.repLen.priceTable(uint32(length), posState)
 	return price
 }
 

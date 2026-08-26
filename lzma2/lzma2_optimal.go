@@ -111,6 +111,10 @@ func (enc *lzmaEncoder) optimalStep() bool {
 	matchCache := enc.cacheMatchesForWindow(remain)
 	enc.rewindMatchFinder(enc.pos)
 
+	numPosStates := uint32(1) << enc.pb
+	enc.matchLen.refreshAllLenPrices(numPosStates)
+	enc.repLen.refreshAllLenPrices(numPosStates)
+
 	for cur := 0; cur < remain; cur++ {
 		if opt[cur].price >= lzmaOptimumInf {
 			continue
@@ -153,7 +157,7 @@ func (enc *lzmaEncoder) optimalStep() bool {
 				if cur+l > remain {
 					continue
 				}
-				p := opt[cur].price + enc.priceRep(repIdx, l, posState)
+				p := opt[cur].price + enc.priceRepTable(repIdx, l, posState)
 				if p < opt[cur+l].price {
 					opt[cur+l] = lzmaOptNode{
 						price: p,
@@ -172,7 +176,7 @@ func (enc *lzmaEncoder) optimalStep() bool {
 				if cur+l > remain {
 					continue
 				}
-				p := opt[cur].price + enc.priceMatch(m.dist, l, posState)
+				p := opt[cur].price + enc.priceMatchTable(m.dist, l, posState)
 				if p < opt[cur+l].price {
 					opt[cur+l] = lzmaOptNode{
 						price: p,
