@@ -100,6 +100,13 @@ func (le *lzmaLenEncoder) price(length uint32, posState uint32) uint32 {
 		priceBitTree(le.high, lzmaLenNumHighBits, length)
 }
 
+// refreshOptimalPriceTables rebuilds match/rep length price tables for optimal parse.
+func (enc *lzmaEncoder) refreshOptimalPriceTables() {
+	numPosStates := uint32(1) << enc.pb
+	enc.matchLen.refreshAllLenPrices(numPosStates)
+	enc.repLen.refreshAllLenPrices(numPosStates)
+}
+
 // priceLiteral mirrors lzmaEncoder.encodeLiteral for the byte at pos.
 func (enc *lzmaEncoder) priceLiteral(pos int) uint32 {
 	b := enc.src[pos]
